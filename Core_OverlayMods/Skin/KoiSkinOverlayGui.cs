@@ -277,6 +277,31 @@ namespace KoiSkinOverlayX
             Util.OpenFileInExplorer(filename);
         }
 
+        /// <summary>
+        /// Return the exact PNG bytes stored in the card for this texture so exporting is lossless.
+        /// Falls back to re-encoding only if the source bytes can't be found (should not happen).
+        /// </summary>
+        private static byte[] GetOriginalPngOrEncode(Texture2D tex)
+        {
+            try
+            {
+                var controller = GetOverlayController();
+                if (controller != null && controller.OverlayStorage != null)
+                {
+                    foreach (var holder in controller.OverlayStorage.TextureData)
+                    {
+                        if (ReferenceEquals(holder.Texture, tex) && holder.Data != null && holder.Data.Length > 0)
+                            return holder.Data;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning("Could not find original overlay PNG, falling back to re-encode: " + ex.Message);
+            }
+            return tex.ToTexture2D().EncodeToPNG();
+        }
+
         private void SetTexAndUpdate(byte[] tex, TexType texType)
         {
             var ctrl = GetOverlayController();
@@ -351,10 +376,10 @@ namespace KoiSkinOverlayX
                         {
                             var tex = GetTex(GetTexType(true));
                             if (tex == null) return;
-                            // Fix being unable to save some texture formats with EncodeToPNG
-                            var texCopy = tex.ToTexture2D();
-                            WriteAndOpenPng(texCopy.EncodeToPNG(), GetTexType(false).ToString());
-                            Destroy(texCopy);
+                            // Export the original PNG bytes stored in the card instead of re-encoding.
+                            // tex.ToTexture2D() does a GPU round-trip (Blit+ReadPixels) and EncodeToPNG
+                            // recompresses on every export, causing cumulative quality loss.
+                            WriteAndOpenPng(GetOriginalPngOrEncode(tex), GetTexType(false).ToString());
                         }
                         catch (Exception ex)
                         {
