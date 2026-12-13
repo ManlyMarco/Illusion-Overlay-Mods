@@ -1,14 +1,14 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net46</TargetFramework>
-    <DefineConstants>$(DefineConstants);HS2</DefineConstants>
-  </PropertyGroup>
+	<PropertyGroup>
+		<TargetFramework>net46</TargetFramework>
+		<DefineConstants>$(DefineConstants);HS2</DefineConstants>
+	</PropertyGroup>
 
-  <ItemGroup>
-    <PackageReference Include="IllusionLibs.HoneySelect2.AllPackages" Version="*" />
-    <PackageReference Include="IllusionModdingAPI.HS2API" Version="1.45.0" />
-  </ItemGroup>
+	<ItemGroup>
+		<PackageReference Include="IllusionLibs.HoneySelect2.AllPackages" Version="*" />
+		<PackageReference Include="IllusionModdingAPI.HS2API" Version="1.45.0" />
+	</ItemGroup>
 
-  <Import Project="..\Shared_AIHS2\Shared_AIHS2.projitems" Label="Shared" />
-  <Import Project="..\Core_OverlayMods\Core_OverlayMods.projitems" Label="Shared" />
+	<Import Project="..\Shared_AIHS2\Shared_AIHS2.projitems" Label="Shared" />
+	<Import Project="..\Shared_Core\Shared_Core.projitems" Label="Shared" />
 </Project>

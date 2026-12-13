@@ -1,14 +1,14 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net46</TargetFramework>
-    <DefineConstants>$(DefineConstants);KKS</DefineConstants>
-  </PropertyGroup>
+	<PropertyGroup>
+		<TargetFramework>net46</TargetFramework>
+		<DefineConstants>$(DefineConstants);KKS</DefineConstants>
+	</PropertyGroup>
 
-  <ItemGroup>
-    <PackageReference Include="IllusionLibs.KoikatsuSunshine.AllPackages" Version="*" />
-    <PackageReference Include="IllusionModdingAPI.KKSAPI" Version="1.45.0" />
-  </ItemGroup>
+	<ItemGroup>
+		<PackageReference Include="IllusionLibs.KoikatsuSunshine.AllPackages" Version="*" />
+		<PackageReference Include="IllusionModdingAPI.KKSAPI" Version="1.45.0" />
+	</ItemGroup>
 
-  <Import Project="..\Shared_KKEC\Shared_KKEC.projitems" Label="Shared" />
-  <Import Project="..\Core_OverlayMods\Core_OverlayMods.projitems" Label="Shared" />
+	<Import Project="..\Shared_KKEC\Shared_KKEC.projitems" Label="Shared" />
+	<Import Project="..\Shared_Core\Shared_Core.projitems" Label="Shared" />
 </Project>
