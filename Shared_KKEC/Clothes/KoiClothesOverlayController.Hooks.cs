@@ -228,11 +228,33 @@ namespace KoiClothesOverlayX
                     if (controller.ChaControl.rendBra != null && controller.ChaControl.rendBra.Any(r => r != null && r.material == mat))
                         return GetBodyMask(controller, MaskKind.BraMask);
 
+                    if (IsAccessoryBraMaterial(controller.ChaControl, mat))
+                        return GetBodyMask(controller, MaskKind.BraMask);
+
                     if (controller.ChaControl.rendInner != null && controller.ChaControl.rendInner.Any(r => r != null && r.material == mat))
                         return GetBodyMask(controller, MaskKind.InnerMask);
                 }
 
                 return null;
+            }
+
+            /// <summary>
+            /// Check if the material belongs to a bra worn in an accessory slot (added by the ClothesToAccessories plugin).
+            /// These use the same mask as the normal bra.
+            /// </summary>
+            private static bool IsAccessoryBraMaterial(ChaControl chaControl, Material mat)
+            {
+                for (var i = 0; i < chaControl.objAccessory.Length; i++)
+                {
+                    var accessory = chaControl.objAccessory[i];
+                    var info = chaControl.infoAccessory[i];
+                    if (accessory == null || info == null || info.Category != (int)ChaListDefine.CategoryNo.co_bra)
+                        continue;
+
+                    if (accessory.GetComponentsInChildren<Renderer>(true).Any(r => r.sharedMaterial == mat))
+                        return true;
+                }
+                return false;
             }
 
             private static Texture2D GetBodyMask(KoiClothesOverlayController controller, MaskKind kind)
