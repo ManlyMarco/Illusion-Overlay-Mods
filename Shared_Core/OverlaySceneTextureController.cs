@@ -24,7 +24,7 @@ namespace KoiSkinOverlayX
             TextureSaveHandler.Instance.Save(data, "", null, false);
             if (data.data.Keys.Count > 0)
                 SetExtendedData(data);
-            else
+            else if (GetExtendedData() == null)
                 SetExtendedData(null);
         }
 
