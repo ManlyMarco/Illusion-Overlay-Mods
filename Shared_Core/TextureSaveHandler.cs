@@ -26,6 +26,8 @@ namespace KoiSkinOverlayX
 
 #if !EC
         private Dictionary<string, byte[]> DedupedTextureData = null;
+        private const int MaxMissingTextureWarnings = 20;
+        private int missingTextureWarnings = 0;
 #endif
 
         public TextureSaveHandler(
@@ -59,8 +61,13 @@ namespace KoiSkinOverlayX
             catch (Exception ex)
             {
                 KoiSkinOverlayGui.Logger.LogError(ex);
-                KoiSkinOverlayGui.Logger.LogWarning("Save method failed, falling back to Bundled saving!");
-                SaveBundled(pluginData, key, data, isCharaController);
+                if (isCharaController)
+                {
+                    KoiSkinOverlayGui.Logger.LogWarning("Save method failed, falling back to Bundled saving!");
+                    SaveBundled(pluginData, key, data, isCharaController);
+                }
+                else
+                    KoiSkinOverlayGui.Logger.LogWarning("Deduped scene texture save failed; keeping any scene texture data already written by character cards!");
             }
         }
 
@@ -193,12 +200,14 @@ namespace KoiSkinOverlayX
                     foreach (var kvp1 in clothesData)
                         foreach (var kvpKey in kvp1.Value.Keys.ToArray())
                         {
-                            dict.Add(new KeyValuePair<int, ulong>(i, kvp1.Value[kvpKey].Hash), kvp1.Value[kvpKey].TextureBytes);
+                            var texData = kvp1.Value[kvpKey];
+                            if (texData?.TextureBytes == null) continue;
+                            dict.Add(new KeyValuePair<int, ulong>(i, texData.Hash), texData.TextureBytes);
                             kvp1.Value[kvpKey] = new ClothesTexData()
                             {
                                 TextureBytes = BitConverter.GetBytes(i),
-                                BlendingMode = kvp1.Value[kvpKey].BlendingMode,
-                                Override = kvp1.Value[kvpKey].Override
+                                BlendingMode = texData.BlendingMode,
+                                Override = texData.Override
                             };
                             i++;
                         }
@@ -207,7 +216,8 @@ namespace KoiSkinOverlayX
                 else if (dictRaw is Dictionary<int, TextureHolder> skinData)
                 {
                     foreach (var kvp in skinData)
-                        dict.Add(new KeyValuePair<int, ulong>(kvp.Key, kvp.Value.Hash), kvp.Value.Data);
+                        if (kvp.Value?.Data != null)
+                            dict.Add(new KeyValuePair<int, ulong>(kvp.Key, kvp.Value.Hash), kvp.Value.Data);
                 }
                 else
                 {
@@ -221,20 +231,91 @@ namespace KoiSkinOverlayX
                 if (clothesData != null)
                     pluginData.data.Add(DedupedTexSavePrefix + key, MessagePackSerializer.Serialize(clothesData));
 
+                // Character cards are written before the scene's extended data block. Ensure every
+                // texture referenced by this card is also present in the scene-level dictionary so
+                // deduped scenes remain self-contained even if scene collection fails or misses a controller.
+                MergeSceneDedupedTextures(dict);
+
                 return;
             }
 
             // SceneController
-            var dicHashData = new Dictionary<ulong, byte[]>();
-            foreach (var controller in UnityEngine.Object.FindObjectsOfType<KoiSkinOverlayController>())
-                foreach (var item in controller.OverlayStorage.TextureData.Where(x => !dicHashData.ContainsKey(x.Hash)))
-                    dicHashData.Add(item.Hash, item.Data);
-            foreach (var controller in UnityEngine.Object.FindObjectsOfType<KoiClothesOverlayController>())
-                foreach (var item in controller.TextureData.Where(x => !dicHashData.ContainsKey(x.Hash)))
-                    dicHashData.Add(item.Hash, item.TextureBytes);
+            var sceneKey = DedupedTexSavePrefix + DataKey + DedupedTexSavePostfix;
+            var dicHashData = new Dictionary<string, byte[]>();
 
-            var hashDictScene = dicHashData.ToDictionary(kvp => kvp.Key.ToString("X16"), kvp => kvp.Value);
-            pluginData.data.Add(DedupedTexSavePrefix + DataKey + DedupedTexSavePostfix, MessagePackSerializer.Serialize(hashDictScene));
+            // Preserve textures already written by character cards during this save.
+            var sceneController = OverlaySceneTextureController.Instance;
+            var existingData = sceneController?.GetExtendedData();
+            if (existingData != null && existingData.data.TryGetValue(sceneKey, out var existingBytes) && existingBytes is byte[] existing)
+            {
+                try
+                {
+                    foreach (var kvp in MessagePackSerializer.Deserialize<Dictionary<string, byte[]>>(existing) ?? new Dictionary<string, byte[]>())
+                        dicHashData[kvp.Key] = kvp.Value;
+                }
+                catch (Exception ex)
+                {
+                    KoiSkinOverlayGui.Logger.LogWarning("Failed to read existing scene deduped textures, rebuilding from controllers: " + ex.Message);
+                }
+            }
+
+            foreach (var controller in UnityEngine.Object.FindObjectsOfType<KoiSkinOverlayController>())
+            {
+                if (controller?.OverlayStorage == null) continue;
+                foreach (var item in controller.OverlayStorage.TextureData)
+                    if (item?.Data != null)
+                        dicHashData[item.Hash.ToString("X16")] = item.Data;
+            }
+            foreach (var controller in UnityEngine.Object.FindObjectsOfType<KoiClothesOverlayController>())
+            {
+                foreach (var item in controller.TextureData)
+                    if (item?.TextureBytes != null)
+                        dicHashData[item.Hash.ToString("X16")] = item.TextureBytes;
+            }
+
+            pluginData.data[sceneKey] = MessagePackSerializer.Serialize(dicHashData);
+        }
+
+        private void MergeSceneDedupedTextures(Dictionary<KeyValuePair<int, ulong>, byte[]> dict)
+        {
+            var sceneController = OverlaySceneTextureController.Instance;
+            if (sceneController == null || dict.Count == 0) return;
+
+            try
+            {
+                var sceneData = sceneController.GetExtendedData();
+                var sceneKey = DedupedTexSavePrefix + DataKey + DedupedTexSavePostfix;
+                Dictionary<string, byte[]> sceneTextures = null;
+                if (sceneData != null && sceneData.data.TryGetValue(sceneKey, out var existingBytes) && existingBytes is byte[] existing)
+                {
+                    try { sceneTextures = MessagePackSerializer.Deserialize<Dictionary<string, byte[]>>(existing); }
+                    catch (Exception ex) { KoiSkinOverlayGui.Logger.LogWarning("Failed to deserialize existing scene deduped textures, recreating: " + ex.Message); }
+                }
+                if (sceneTextures == null)
+                {
+                    sceneTextures = new Dictionary<string, byte[]>();
+                    if (sceneData == null)
+                    {
+                        sceneData = new PluginData { version = KoiSkinOverlayController.SaveVersion };
+                        sceneController.SetExtendedData(sceneData);
+                    }
+                }
+                foreach (var pair in dict)
+                    sceneTextures[pair.Key.Value.ToString("X16")] = pair.Value;
+                sceneData.data[sceneKey] = MessagePackSerializer.Serialize(sceneTextures);
+            }
+            catch (Exception ex)
+            {
+                KoiSkinOverlayGui.Logger.LogError(ex);
+                KoiSkinOverlayGui.Logger.LogWarning("[Overlays] Failed to merge character deduped textures into scene data!");
+            }
+        }
+
+        private void WarnMissingDedupedTexture(string hash)
+        {
+            if (missingTextureWarnings >= MaxMissingTextureWarnings) return;
+            missingTextureWarnings++;
+            KoiSkinOverlayGui.Logger.LogWarning($"[Overlays] Missing deduped texture hash {hash} in scene data!");
         }
 
         protected override object LoadDeduped(PluginData pluginData, string key, object dataDeduped, bool isCharaController = false)
@@ -242,11 +323,19 @@ namespace KoiSkinOverlayX
             if (isCharaController)
             {
                 if (DedupedTextureData == null)
-                    if (OverlaySceneTextureController.Instance.GetExtendedData()?.data.TryGetValue(DedupedTexSavePrefix + DataKey + DedupedTexSavePostfix, out var dataBytes) != null && dataBytes != null)
-                        DedupedTextureData = MessagePackSerializer.Deserialize<Dictionary<string, byte[]>>((byte[])dataBytes);
+                    if (OverlaySceneTextureController.Instance?.GetExtendedData()?.data.TryGetValue(DedupedTexSavePrefix + DataKey + DedupedTexSavePostfix, out var dataBytes) == true && dataBytes is byte[] bytes)
+                    {
+                        try { DedupedTextureData = MessagePackSerializer.Deserialize<Dictionary<string, byte[]>>(bytes); }
+                        catch (Exception ex)
+                        {
+                            KoiSkinOverlayGui.Logger.LogError(ex);
+                            KoiSkinOverlayGui.Logger.LogWarning("[Overlays] Failed to load deduped character textures!");
+                            return DefaultData();
+                        }
+                    }
                     else
                     {
-                        KoiSkinOverlayGui.Logger.LogMessage("[Overlays] Failed to load deduped character textures!");
+                        KoiSkinOverlayGui.Logger.LogWarning("[Overlays] Failed to load deduped character textures!");
                         return DefaultData();
                     }
                 var hashDic = MessagePackSerializer.Deserialize<Dictionary<int, string>>((byte[])dataDeduped);
@@ -254,9 +343,14 @@ namespace KoiSkinOverlayX
                 // KoiClothesOverlayX
                 if (pluginData.data.TryGetValue(DedupedTexSavePrefix + key, out var clothesDataBytes))
                 {
-                    var hashBytesToData = hashDic.ToDictionary(
-                        kvp => BitConverter.GetBytes(kvp.Key),
-                        kvp => DedupedTextureData[kvp.Value]);
+                    var hashBytesToData = new Dictionary<byte[], byte[]>();
+                    foreach (var kvp in hashDic)
+                    {
+                        if (DedupedTextureData.TryGetValue(kvp.Value, out var texBytes))
+                            hashBytesToData[BitConverter.GetBytes(kvp.Key)] = texBytes;
+                        else
+                            WarnMissingDedupedTexture(kvp.Value);
+                    }
                     var loadedDic = MessagePackSerializer.Deserialize
                         <Dictionary<CoordinateType, Dictionary<string, ClothesTexData>>>
                         ((byte[])clothesDataBytes);
@@ -273,7 +367,15 @@ namespace KoiSkinOverlayX
                 // KoiSkinOverlayX
                 else
                 {
-                    return hashDic.ToDictionary(kvp => kvp.Key, kvp => new TextureHolder(DedupedTextureData[kvp.Value]));
+                    var result = new Dictionary<int, TextureHolder>();
+                    foreach (var kvp in hashDic)
+                    {
+                        if (DedupedTextureData.TryGetValue(kvp.Value, out var texBytes))
+                            result[kvp.Key] = new TextureHolder(texBytes);
+                        else
+                            WarnMissingDedupedTexture(kvp.Value);
+                    }
+                    return result;
                 }
             }
 
