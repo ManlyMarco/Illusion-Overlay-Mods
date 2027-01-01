@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using ChaCustom;
 using ExtensibleSaveFormat;
 using HarmonyLib;
@@ -204,11 +205,87 @@ namespace KoiClothesOverlayX
             {
                 if (nameID == ChaShader._AlphaMask)
                 {
+                    if (__instance != null && __instance.HasProperty(nameID) &&
+                        !HasAlphaMaskProperty(__instance.shader != null ? __instance.shader.name : null))
+                    {
+                        value = Texture2D.whiteTexture;
+                        return;
+                    }
                     var tex = FindBodyMask(__instance);
                     if (tex != null)
                         value = tex;
                 }
             }
+
+            private static FieldInfo _loadedManifestsField;
+            private static PropertyInfo _manifestStringProp;
+            private static System.Collections.ICollection _cachedManifests;
+            private static Dictionary<string, bool> _alphaMaskProps;
+            private static int _indexedCount = -1;
+
+            /// <summary>
+            /// Check the shader's zipmod manifest for a declared AlphaMask property.
+            /// Vanilla shaders are treated as having AlphaMask. Index built once, O(1) lookups.
+            /// </summary>
+            private static bool HasAlphaMaskProperty(string shaderName)
+            {
+                if (string.IsNullOrEmpty(shaderName)) return true;
+                try
+                {
+                    if (_loadedManifestsField == null || _manifestStringProp == null)
+                    {
+                        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                        {
+                            if (asm.GetName().Name != "Sideloader") continue;
+                            var st = asm.GetType("Sideloader.Sideloader");
+                            var mt = asm.GetType("Sideloader.Manifest");
+                            if (st != null) _loadedManifestsField = st.GetField("LoadedManifests",
+                                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                            if (mt != null) _manifestStringProp = mt.GetProperty("ManifestString",
+                                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                            break;
+                        }
+                    }
+                    if (_loadedManifestsField == null || _manifestStringProp == null) return true;
+                    var list = _cachedManifests;
+                    if (list == null)
+                    {
+                        list = _loadedManifestsField.GetValue(null) as System.Collections.ICollection;
+                        if (list == null || list.Count == 0) return true;
+                        _cachedManifests = list;
+                    }
+                    if (_alphaMaskProps == null || _indexedCount != list.Count)
+                    {
+                        var map = new Dictionary<string, bool>(StringComparer.Ordinal);
+                        foreach (object manifest in list)
+                        {
+                            string xml = _manifestStringProp.GetValue(manifest, null) as string;
+                            if (xml == null) continue;
+                            int p = 0;
+                            while ((p = xml.IndexOf("<Shader Name=\"", p, StringComparison.Ordinal)) >= 0)
+                            {
+                                int ns = p + 14;
+                                int ne = xml.IndexOf('"', ns);
+                                if (ne < 0) break;
+                                int end = xml.IndexOf("</Shader>", ne, StringComparison.Ordinal);
+                                if (end < 0) break;
+                                string name = xml.Substring(ns, ne - ns);
+                                bool has = xml.IndexOf("<Property Name=\"AlphaMask\"", ne, StringComparison.Ordinal) < end;
+                                bool prev;
+                                map[name] = map.TryGetValue(name, out prev) ? (prev || has) : has;
+                                p = end + 9;
+                            }
+                        }
+                        _alphaMaskProps = map;
+                        _indexedCount = list.Count;
+                    }
+                    bool declared;
+                    return _alphaMaskProps.TryGetValue(shaderName, out declared) ? declared : true;
+                }
+                catch (Exception) { }
+                return true;
+            }
+
 
             private static Texture2D FindBodyMask(Material mat)
             {
